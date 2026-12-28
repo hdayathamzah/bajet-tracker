@@ -3,7 +3,10 @@
   "use strict";
   const C = window.BajetCycle;
   const TABLES = ["expenses", "categories", "holidays", "incomes", "fixed_payments"];
-  const PAYMENT_METHODS = ["Cash", "CIMB (salary)", "Maybank", "Maybank Ikhwan card", "SPayLater", "TNG eWallet", "Other e-wallet"];
+  const PAYMENT_METHODS = ["Cash", "CIMB (salary)", "Maybank", "Maybank Ikhwan card", "Affin card", "SPayLater", "TNG eWallet", "Other e-wallet"];
+  // Cards: [payment method, subcategory under the transfer category "Card payment"]
+  const CARDS = [["Maybank Ikhwan card", "Maybank Ikhwan"], ["Affin card", "Affin"], ["SPayLater", "SPayLater"]];
+  const CARD_METHODS = new Set(CARDS.map((c) => c[0]));
   // Default two-level category tree: [main, [subcategories]]
   const TREE = {
     expense: [
@@ -21,7 +24,7 @@
       ["Health", []], ["Entertainment", []], ["Sedekah", []], ["Others", []],
     ],
     transfer: [
-      ["Card payment", ["Maybank Ikhwan", "SPayLater"]],
+      ["Card payment", ["Maybank Ikhwan", "Affin", "SPayLater"]],
       ["E-wallet top-up", ["TNG eWallet", "Other e-wallet"]],
       ["Savings", ["Tabung Haji", "ASB", "Savings account"]],
     ],
@@ -35,7 +38,7 @@
     ["Fire insurance", "Housing", "Fire insurance", 12, null, null],
     ["Cukai Taksiran (MP Sepang)", "Housing", "Cukai Taksiran (MP Sepang)", 6, 2, 28],
     ["PTPTN", "Debt", "PTPTN", 1, null, null],
-    ["Affin installment", "Debt", "Affin installment", 1, null, null],
+    ["Affin installment", "Debt", "Affin installment", 1, null, null, "Affin card"],
     ["Personal takaful", "Takaful", "Personal takaful", 1, null, null],
     ["Kindergarten", "Children", "Kindergarten", 1, null, null],
     ["Money to wife", "Family", "Money to wife", 1, null, null],
@@ -288,6 +291,18 @@
     }
   }
 
+  // v4: one rule for all cards. Affin charges are expenses with payment method "Affin card".
+  async function migrateCardsV4() {
+    if (!active("categories").some((c) => kindOf(c) === "transfer" && c.parent === "Card payment" && c.name === "Affin")) {
+      putRaw("categories", { id: await stableId(`${user.id}:tree:transfer:Card payment:Affin`), name: "Affin", kind: "transfer", parent: "Card payment", deleted: false });
+    }
+    for (const f of active("fixed_payments")) {
+      if (f.name === "Affin installment" && (!f.payment_method || f.payment_method === "Maybank")) {
+        putRaw("fixed_payments", Object.assign({}, f, { payment_method: "Affin card" }));
+      }
+    }
+  }
+
   async function seedIfEmpty() {
     let changed = false;
     if (synced("categories") && synced("expenses") && !hasMeta("tree-v2")) {
@@ -297,9 +312,9 @@
     }
     if (synced("categories") && synced("fixed_payments") && !hasMeta("fixed-v1")) {
       if (!Object.keys(state.fixed_payments).length) {
-        for (const [name, category, subcategory, frequency, start_month, due_day] of DEFAULT_FIXED) {
+        for (const [name, category, subcategory, frequency, start_month, due_day, method] of DEFAULT_FIXED) {
           const id = await stableId(user.id + ":fix:" + name.toLowerCase());
-          putRaw("fixed_payments", { id, name, category, subcategory, amount: null, frequency, start_month, due_day, payment_method: null, deleted: false });
+          putRaw("fixed_payments", { id, name, category, subcategory, amount: null, frequency, start_month, due_day, payment_method: method || null, deleted: false });
         }
       }
       await putMeta("fixed-v1");
@@ -308,6 +323,11 @@
     if (synced("categories") && synced("expenses") && synced("fixed_payments") && hasMeta("tree-v2") && hasMeta("fixed-v1") && !hasMeta("cards-v3")) {
       migrateCards();
       await putMeta("cards-v3");
+      changed = true;
+    }
+    if (hasMeta("cards-v3") && !hasMeta("cards-v4")) {
+      await migrateCardsV4();
+      await putMeta("cards-v4");
       changed = true;
     }
     if (!state.seeded.incomeTypes && state.synced && state.synced.categories) {
@@ -423,6 +443,28 @@
     return t + (f.due_day ? " · day " + f.due_day : " · any day");
   }
 
+  // Unpaid card bills: card charges minus card statement transfers (all time).
+  function renderCards() {
+    const all = active("expenses");
+    const sumOf = (arr) => arr.reduce((s2, e) => s2 + Number(e.amount), 0);
+    let totalOwed = 0;
+    const lines = [];
+    for (const [method, sub] of CARDS) {
+      const charged = sumOf(spendOf(all).filter((e) => e.payment_method === method));
+      const paid = sumOf(all.filter((e) => entryKind(e) === "transfer" && e.category === "Card payment" && e.subcategory === sub));
+      if (!charged && !paid) continue;
+      const owed = Math.round((charged - paid) * 100) / 100;
+      if (owed > 0) totalOwed += owed;
+      const right = owed > 0
+        ? `<button type="button" class="primary small-btn" data-cardpay="${esc(sub)}" data-owed="${owed}">Pay ${money(owed)}</button>`
+        : owed < 0 ? `<span class="muted small">Paid ${money(-owed)} more</span>` : `<span class="tick">✓</span>`;
+      lines.push(`<li><div><strong>${esc(sub)}</strong><small>Charged ${money(charged)} · Paid ${money(paid)}</small></div>${right}</li>`);
+    }
+    $("cardsCard").hidden = !lines.length;
+    $("cardsTotal").textContent = totalOwed ? `· ${money(totalOwed)} to pay` : "· all paid";
+    $("cardsList").innerHTML = lines.join("");
+  }
+
   function renderDue(c) {
     const fixed = active("fixed_payments");
     const today = C.today();
@@ -491,8 +533,14 @@
     const asb = asbOf(inc);
     const balance = income - total;
     $("statIncome").textContent = money(income);
-    $("statBalance").textContent = money(balance);
-    $("statBalance").className = balance < 0 ? "neg" : "";
+    // Money left: income - spending paid from cash, bank or e-wallet - card statements paid - savings.
+    const sumOf = (arr) => arr.reduce((s2, e) => s2 + Number(e.amount), 0);
+    const cycleTr = inRange(active("expenses"), c).filter((e) => entryKind(e) === "transfer");
+    const left = income - sumOf(rows.filter((e) => !CARD_METHODS.has(e.payment_method)))
+      - sumOf(cycleTr.filter((e) => e.category === "Card payment")) - sumOf(cycleTr.filter((e) => e.category === "Savings"));
+    $("statLeft").textContent = money(left);
+    $("statLeft").className = left < 0 ? "neg" : "";
+    renderCards();
     const base = income + asb;
     $("statSaved").textContent = base > 0 ? Math.round(((balance + asb) / base) * 100) + "%" : "—";
 
@@ -695,7 +743,7 @@
     const e = id ? state.expenses[id] : null;
     dlgFixedId = e ? e.fixed_id || null : (preset && preset.fixedId) || null;
     $("dlgDelete").hidden = !e;
-    const t = e ? entryKind(e) : "expense";
+    const t = e ? entryKind(e) : (preset && preset.type) || "expense";
     setDlgType(t, true);
     const src = e || preset || null;
     if (src) fillCats($("fCategory"), $("fSub"), t, src.category, src.subcategory);
@@ -855,6 +903,8 @@
       if (ic) openIncome(ic.dataset.inc);
       const dh = ev.target.closest("[data-delhol]");
       if (dh) deleteHoliday(dh.dataset.delhol);
+      const cp = ev.target.closest("[data-cardpay]");
+      if (cp) openDialog(null, { type: "transfer", category: "Card payment", subcategory: cp.dataset.cardpay, amount: Number(cp.dataset.owed), payment_method: "Maybank", note: "Statement" });
       const pay = ev.target.closest("[data-pay]");
       if (pay) payFixed(pay.dataset.pay);
       const mb = ev.target.closest("[data-main]");

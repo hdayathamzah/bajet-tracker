@@ -1,5 +1,5 @@
 // Service worker: keeps the app shell available offline. Data sync is handled in app.js.
-const CACHE = "bajet-v4";
+const CACHE = "bajet-v5";
 const SHELL = [
   "./", "index.html", "styles.css", "app.js", "cycle.js", "payslip.js", "holidays.js", "config.js",
   "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png",
