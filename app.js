@@ -2,6 +2,8 @@
 (function () {
   "use strict";
   const C = window.BajetCycle;
+  // Change this number with each release. Keep it the same as CACHE in sw.js.
+  const APP_VERSION = "6 · 28 Dec 2026";
   const TABLES = ["expenses", "categories", "holidays", "incomes", "fixed_payments"];
   const PAYMENT_METHODS = ["Cash", "CIMB (salary)", "Maybank", "Maybank Ikhwan card", "Affin card", "SPayLater", "TNG eWallet", "Other e-wallet"];
   // Cards: [payment method, subcategory under the transfer category "Card payment"]
@@ -592,6 +594,7 @@
 
   function renderSettings() {
     $("accountEmail").textContent = user ? "Signed in as " + user.email : "";
+    $("appVersion").textContent = "Bajet Tracker version " + APP_VERSION;
     renderCatTree();
     renderFixedList();
     $("incTypeList").innerHTML = categoryNames("income").map((n) => `<li>${esc(n)}<button type="button" data-delcat="${esc(n)}" data-kind="income" aria-label="Delete ${esc(n)}">×</button></li>`).join("");
