@@ -3,14 +3,14 @@
   "use strict";
   const C = window.BajetCycle;
   const TABLES = ["expenses", "categories", "holidays", "incomes", "fixed_payments"];
-  const PAYMENT_METHODS = ["Cash", "Debit card", "Credit card", "SPayLater", "TNG eWallet", "Bank transfer", "Other e-wallet"];
+  const PAYMENT_METHODS = ["Cash", "CIMB (salary)", "Maybank", "Maybank Ikhwan card", "SPayLater", "TNG eWallet", "Other e-wallet"];
   // Default two-level category tree: [main, [subcategories]]
   const TREE = {
     expense: [
       ["Housing", ["Home loan", "Maintenance fee", "Fire insurance", "Cukai Taksiran (MP Sepang)", "Repairs"]],
       ["Utilities", ["TNB", "Air Selangor", "Home internet", "Phone top-up", "Others"]],
       ["Subscriptions", ["Netflix", "YouTube (sharing)"]],
-      ["Debt", ["PTPTN", "Credit card installment"]],
+      ["Debt", ["PTPTN", "Affin installment"]],
       ["Takaful", ["Personal takaful"]],
       ["Family", ["Money to wife", "Money to parents"]],
       ["Children", ["Kindergarten", "Child needs"]],
@@ -21,7 +21,7 @@
       ["Health", []], ["Entertainment", []], ["Sedekah", []], ["Others", []],
     ],
     transfer: [
-      ["Card payment", ["Credit card", "SPayLater"]],
+      ["Card payment", ["Maybank Ikhwan", "SPayLater"]],
       ["E-wallet top-up", ["TNG eWallet", "Other e-wallet"]],
       ["Savings", ["Tabung Haji", "ASB", "Savings account"]],
     ],
@@ -35,7 +35,7 @@
     ["Fire insurance", "Housing", "Fire insurance", 12, null, null],
     ["Cukai Taksiran (MP Sepang)", "Housing", "Cukai Taksiran (MP Sepang)", 6, 2, 28],
     ["PTPTN", "Debt", "PTPTN", 1, null, null],
-    ["Credit card installment", "Debt", "Credit card installment", 1, null, null],
+    ["Affin installment", "Debt", "Affin installment", 1, null, null],
     ["Personal takaful", "Takaful", "Personal takaful", 1, null, null],
     ["Kindergarten", "Children", "Kindergarten", 1, null, null],
     ["Money to wife", "Family", "Money to wife", 1, null, null],
@@ -263,6 +263,31 @@
     }
   }
 
+  // Rename a subcategory and every entry and fixed payment that uses it.
+  function renameSubRaw(kind, main, oldName, newName) {
+    const c = active("categories").find((x) => kindOf(x) === kind && x.parent === main && x.name === oldName);
+    const exists = active("categories").some((x) => kindOf(x) === kind && x.parent === main && x.name === newName);
+    if (c && !exists) putRaw("categories", Object.assign({}, c, { name: newName }));
+    else if (c && exists) putRaw("categories", Object.assign({}, c, { deleted: true }));
+    for (const e of active("expenses")) {
+      if (entryKind(e) === kind && e.category === main && e.subcategory === oldName) putRaw("expenses", Object.assign({}, e, { subcategory: newName }));
+    }
+    if (kind === "expense") for (const f of active("fixed_payments")) {
+      if (f.category === main && f.subcategory === oldName) putRaw("fixed_payments", Object.assign({}, f, { subcategory: newName }));
+    }
+  }
+
+  // v3: Affin card is only for installments; Maybank Ikhwan is the daily card.
+  function migrateCards() {
+    renameSubRaw("expense", "Debt", "Credit card installment", "Affin installment");
+    renameSubRaw("transfer", "Card payment", "Credit card", "Maybank Ikhwan");
+    for (const f of active("fixed_payments")) {
+      if (f.name === "Credit card installment") {
+        putRaw("fixed_payments", Object.assign({}, f, { name: "Affin installment", subcategory: "Affin installment", payment_method: f.payment_method || "Maybank" }));
+      }
+    }
+  }
+
   async function seedIfEmpty() {
     let changed = false;
     if (synced("categories") && synced("expenses") && !hasMeta("tree-v2")) {
@@ -278,6 +303,11 @@
         }
       }
       await putMeta("fixed-v1");
+      changed = true;
+    }
+    if (synced("categories") && synced("expenses") && synced("fixed_payments") && hasMeta("tree-v2") && hasMeta("fixed-v1") && !hasMeta("cards-v3")) {
+      migrateCards();
+      await putMeta("cards-v3");
       changed = true;
     }
     if (!state.seeded.incomeTypes && state.synced && state.synced.categories) {
@@ -653,7 +683,7 @@
     $("dlgTitle").textContent = (editingId ? "Edit " : "Add ") + (t === "transfer" ? "transfer" : "expense");
     if (!keepCat) {
       const last = JSON.parse(localStorage.getItem("bajet:last:" + t) || "null");
-      const dflt = t === "expense" ? ["Food", "Eating out"] : ["Card payment", "Credit card"];
+      const dflt = t === "expense" ? ["Food", "Eating out"] : ["Card payment", "Maybank Ikhwan"];
       const [m, sb] = last || dflt;
       fillCats($("fCategory"), $("fSub"), t, m, sb);
     }
