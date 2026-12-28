@@ -48,6 +48,9 @@
         <div class="stat"><span>Spent this cycle</span><strong id="statTotal"></strong></div>
         <div class="stat"><span id="statDaysLabel">Days to salary</span><strong id="statDays"></strong></div>
         <div class="stat"><span>Average per day</span><strong id="statAvg"></strong></div>
+        <div class="stat"><span>Income this cycle</span><strong id="statIncome"></strong></div>
+        <div class="stat"><span>Balance</span><strong id="statBalance"></strong></div>
+        <div class="stat" title="(Balance + ASB) / (Income + ASB)"><span>Saved</span><strong id="statSaved"></strong></div>
       </div>
       <div class="card">
         <h3>By category</h3>
@@ -74,6 +77,31 @@
       <div id="listGroups"></div>
     </section>
 
+    <!-- Income -->
+    <section id="view-income" class="view" hidden>
+      <div class="row two">
+        <button type="button" id="addPayslipBtn" class="primary">+ Payslip</button>
+        <button type="button" id="addOtherBtn" class="primary">+ Other income</button>
+      </div>
+      <div class="period-nav">
+        <button type="button" class="icon" data-ishift="-1" aria-label="Previous cycle">‹</button>
+        <div class="period-label"><strong id="incPeriodName"></strong><span id="incPeriodRange"></span></div>
+        <button type="button" class="icon" data-ishift="1" aria-label="Next cycle">›</button>
+      </div>
+      <div class="card total-row"><span>Income this cycle</span><strong id="incTotal"></strong></div>
+      <div class="card"><ul id="incList" class="entries"></ul></div>
+    </section>
+
+    <!-- Year summary -->
+    <section id="view-year" class="view" hidden>
+      <div class="period-nav">
+        <button type="button" class="icon" data-yshift="-1" aria-label="Previous year">‹</button>
+        <div class="period-label"><strong id="yearName"></strong><span>Calendar year, by date received</span></div>
+        <button type="button" class="icon" data-yshift="1" aria-label="Next year">›</button>
+      </div>
+      <div id="yearBody"></div>
+    </section>
+
     <!-- Settings -->
     <section id="view-settings" class="view" hidden>
       <div class="card stack">
@@ -91,6 +119,14 @@
         <ul id="catList" class="chips"></ul>
         <form id="catForm" class="row">
           <input id="catName" placeholder="New category" maxlength="30" required>
+          <button type="submit">Add</button>
+        </form>
+      </div>
+      <div class="card stack">
+        <h3>Other income types</h3>
+        <ul id="incTypeList" class="chips"></ul>
+        <form id="incTypeForm" class="row">
+          <input id="incTypeName" placeholder="New income type" maxlength="30" required>
           <button type="submit">Add</button>
         </form>
       </div>
@@ -117,6 +153,8 @@
   <nav id="tabbar" class="tabbar" hidden>
     <button type="button" data-view="home" class="active"><span>⌂</span>Home</button>
     <button type="button" data-view="list"><span>☰</span>Expenses</button>
+    <button type="button" data-view="income"><span>↓</span>Income</button>
+    <button type="button" data-view="year"><span>Σ</span>Year</button>
     <button type="button" data-view="settings"><span>⚙</span>Settings</button>
   </nav>
 
@@ -148,12 +186,63 @@
     </form>
   </dialog>
 
+  <!-- Payslip -->
+  <dialog id="payslipDialog" class="wide">
+    <form id="payslipForm" method="dialog" class="stack">
+      <h2 id="psTitle">Add payslip</h2>
+      <label class="file-pick">Payslip PDF
+        <input id="psFile" type="file" accept="application/pdf,.pdf">
+      </label>
+      <p id="psStatus" class="msg small"></p>
+      <div class="row two">
+        <label>Payslip month <input id="psPeriod" type="month" required></label>
+        <label>Date received <input id="psDate" type="date" required></label>
+      </div>
+      <h4>Earnings</h4>
+      <div id="psEarnings" class="lines"></div>
+      <button type="button" class="ghost small-btn" data-addline="earning">+ Add earning line</button>
+      <h4>Deductions</h4>
+      <div id="psDeductions" class="lines"></div>
+      <button type="button" class="ghost small-btn" data-addline="deduction">+ Add deduction line</button>
+      <div class="totals">
+        <div><span>Gross earning</span><strong id="psGross"></strong></div>
+        <div><span>Total deduction</span><strong id="psTotDed"></strong></div>
+        <div><span>Nett pay</span><strong id="psNet"></strong></div>
+      </div>
+      <p id="psWarn" class="warn-msg" hidden></p>
+      <label>Note <input id="psNote" maxlength="120" autocomplete="off"></label>
+      <div class="row">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" id="psCancel" class="ghost">Cancel</button>
+        <button type="button" id="psOpenPdf" class="ghost" hidden>Open PDF</button>
+        <button type="button" id="psDelete" class="danger-ghost" hidden>Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Other income -->
+  <dialog id="otherDialog">
+    <form id="otherForm" method="dialog" class="stack">
+      <h2 id="oiTitle">Add other income</h2>
+      <label>Amount (RM) <input id="oiAmount" type="text" inputmode="decimal" placeholder="0.00" required autocomplete="off"></label>
+      <label>Date received <input id="oiDate" type="date" required></label>
+      <label>Type <select id="oiType" required></select></label>
+      <label>Note <input id="oiNote" maxlength="120" autocomplete="off"></label>
+      <div class="row">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" id="oiCancel" class="ghost">Cancel</button>
+        <button type="button" id="oiDelete" class="danger-ghost" hidden>Delete</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast" class="toast" hidden></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <script src="config.js"></script>
   <script src="holidays.js"></script>
   <script src="cycle.js"></script>
+  <script src="payslip.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

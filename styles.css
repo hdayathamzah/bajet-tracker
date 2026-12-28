@@ -155,3 +155,35 @@ code { background: var(--accent-soft); padding: 1px 5px; border-radius: 5px; }
   .fab { bottom: 28px; right: 28px; }
   .toast { bottom: 40px; }
 }
+
+/* ---- Income ---- */
+.row.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stats { grid-template-columns: repeat(3, 1fr); }
+.neg { color: var(--danger); }
+.pos { color: var(--accent); }
+dialog.wide { width: min(560px, calc(100vw - 16px)); max-height: calc(100vh - 24px); }
+.file-pick input { padding: 8px; }
+.lines { display: flex; flex-direction: column; gap: 6px; }
+.line { display: grid; grid-template-columns: 1fr 110px 32px; gap: 6px; align-items: center; }
+.line input { padding: 8px 10px; }
+.line .amt-in { text-align: right; font-variant-numeric: tabular-nums; }
+.line small { grid-column: 1 / -1; margin-top: -4px; color: var(--muted); font-size: .72rem; }
+.line button { padding: 0; height: 32px; border: 0; background: transparent; color: var(--muted); font-size: 1.1rem; }
+.small-btn { align-self: flex-start; padding: 6px 10px; font-size: .85rem; }
+.totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; background: var(--bg); border-radius: 10px; padding: 10px; }
+.totals div { display: flex; flex-direction: column; }
+.totals span { font-size: .72rem; color: var(--muted); }
+.totals strong { font-variant-numeric: tabular-nums; }
+.warn-msg { margin: 0; padding: 8px 10px; border-radius: 10px; background: #fff4d6; color: #6b4b00; font-size: .85rem; }
+@media (prefers-color-scheme: dark) { .warn-msg { background: #3a2f12; color: #f5d27a; } }
+.kv { list-style: none; margin: 0; padding: 0; }
+.kv li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.kv li:first-child { border-top: 0; }
+.kv li.sub { padding-left: 14px; font-size: .88rem; color: var(--muted); }
+.kv li.total { font-weight: 700; }
+.tabbar { grid-template-columns: repeat(5, 1fr); }
+@media (min-width: 900px) { .tabbar { grid-template-columns: 1fr; } }
+dialog { overflow-x: hidden; }
+.line > *, .row.two > *, .totals > *, label { min-width: 0; }
+.line input, .row.two input { min-width: 0; width: 100%; }
+@media (max-width: 420px) { dialog.wide { padding: 14px; } .line { grid-template-columns: 1fr 96px 28px; } }

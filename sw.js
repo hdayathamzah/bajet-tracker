@@ -1,7 +1,7 @@
 // Service worker: keeps the app shell available offline. Data sync is handled in app.js.
-const CACHE = "bajet-v1";
+const CACHE = "bajet-v2";
 const SHELL = [
-  "./", "index.html", "styles.css", "app.js", "cycle.js", "holidays.js", "config.js",
+  "./", "index.html", "styles.css", "app.js", "cycle.js", "payslip.js", "holidays.js", "config.js",
   "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png",
   "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js",
 ];
