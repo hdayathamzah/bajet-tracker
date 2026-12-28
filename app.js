@@ -2,8 +2,62 @@
 (function () {
   "use strict";
   const C = window.BajetCycle;
-  const TABLES = ["expenses", "categories", "holidays", "incomes"];
-  const DEFAULT_CATEGORIES = ["Food", "Transport", "Fuel", "Bills", "Shopping", "Health", "Family", "Entertainment", "Others"];
+  const TABLES = ["expenses", "categories", "holidays", "incomes", "fixed_payments"];
+  const PAYMENT_METHODS = ["Cash", "Debit card", "Credit card", "SPayLater", "TNG eWallet", "Bank transfer", "Other e-wallet"];
+  // Default two-level category tree: [main, [subcategories]]
+  const TREE = {
+    expense: [
+      ["Housing", ["Home loan", "Maintenance fee", "Fire insurance", "Cukai Taksiran (MP Sepang)", "Repairs"]],
+      ["Utilities", ["TNB", "Air Selangor", "Home internet", "Phone top-up", "Others"]],
+      ["Subscriptions", ["Netflix", "YouTube (sharing)"]],
+      ["Debt", ["PTPTN", "Credit card installment"]],
+      ["Takaful", ["Personal takaful"]],
+      ["Family", ["Money to wife", "Money to parents"]],
+      ["Children", ["Kindergarten", "Child needs"]],
+      ["Groceries", ["Kitchen groceries", "Paid back to wife"]],
+      ["Food", ["Eating out", "Breakfast & drinks"]],
+      ["Car", ["Petrol", "Service", "Car insurance & road tax", "Toll & parking"]],
+      ["Shopping", ["Shopee", "Pinduoduo", "Other online", "In-store"]],
+      ["Health", []], ["Entertainment", []], ["Sedekah", []], ["Others", []],
+    ],
+    transfer: [
+      ["Card payment", ["Credit card", "SPayLater"]],
+      ["E-wallet top-up", ["TNG eWallet", "Other e-wallet"]],
+      ["Savings", ["Tabung Haji", "ASB", "Savings account"]],
+    ],
+  };
+  // Old flat categories -> new [main, sub]
+  const OLD_MAP = { Food: ["Food", "Eating out"], Bills: ["Utilities", "Others"], Fuel: ["Car", "Petrol"], Transport: ["Car", "Toll & parking"], Shopping: ["Shopping", "In-store"] };
+  // Default fixed payments: [name, main, sub, frequency (months), start month, due day]
+  const DEFAULT_FIXED = [
+    ["Home loan", "Housing", "Home loan", 1, null, null],
+    ["Maintenance fee", "Housing", "Maintenance fee", 1, null, null],
+    ["Fire insurance", "Housing", "Fire insurance", 12, null, null],
+    ["Cukai Taksiran (MP Sepang)", "Housing", "Cukai Taksiran (MP Sepang)", 6, 2, 28],
+    ["PTPTN", "Debt", "PTPTN", 1, null, null],
+    ["Credit card installment", "Debt", "Credit card installment", 1, null, null],
+    ["Personal takaful", "Takaful", "Personal takaful", 1, null, null],
+    ["Kindergarten", "Children", "Kindergarten", 1, null, null],
+    ["Money to wife", "Family", "Money to wife", 1, null, null],
+    ["Money to parents", "Family", "Money to parents", 1, null, null],
+    ["TNB", "Utilities", "TNB", 1, null, null],
+    ["Air Selangor", "Utilities", "Air Selangor", 1, null, null],
+    ["Home internet", "Utilities", "Home internet", 1, null, null],
+    ["Phone top-up", "Utilities", "Phone top-up", 1, null, null],
+    ["Netflix", "Subscriptions", "Netflix", 1, null, null],
+    ["YouTube (sharing)", "Subscriptions", "YouTube (sharing)", 3, null, null],
+    ["Car insurance & road tax", "Car", "Car insurance & road tax", 12, null, null],
+  ];
+  const FREQ_LABEL = { 1: "Monthly", 3: "Every 3 months", 6: "Every 6 months", 12: "Yearly" };
+  const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  // Column defaults, so every pushed row has every column.
+  const COLS = {
+    expenses: { subcategory: null, entry_type: "expense", fixed_id: null, payment_method: null, note: null },
+    categories: { kind: "expense", parent: null },
+    incomes: { period: null, type: null, gross: null, total_deduction: null, lines: [], note: null, file_path: null },
+    fixed_payments: { subcategory: null, amount: null, frequency: 1, start_month: null, due_day: null, payment_method: null },
+    holidays: {},
+  };
   const DEFAULT_INCOME_TYPES = ["Side business", "Freelance/Part-time", "Rental", "Investment/Dividend", "Online selling", "Gift", "Others"];
   const P = window.BajetPayslip;
   const $ = (id) => document.getElementById(id);
@@ -22,6 +76,11 @@
   let incPeriod = null;
   let yearShown = new Date().getFullYear();
   let ps = null; // payslip dialog state
+  let dlgType = "expense";
+  let dlgFixedId = null;
+  let catKind = "expense";
+  let editingFixed = null;
+  const openMains = new Set();
 
   // ---------- helpers ----------
   const money = (n) => "RM " + Number(n || 0).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -48,7 +107,7 @@
   // ---------- local store ----------
   const storeKey = () => "bajet:" + user.id;
   function emptyState() {
-    return { expenses: {}, categories: {}, holidays: {}, incomes: {}, outbox: {}, files: {}, lastPull: {}, seeded: {} };
+    return { expenses: {}, categories: {}, holidays: {}, incomes: {}, fixed_payments: {}, outbox: {}, files: {}, lastPull: {}, seeded: {}, synced: {} };
   }
   function load() {
     try { state = Object.assign(emptyState(), JSON.parse(localStorage.getItem(storeKey())) || {}); }
@@ -72,12 +131,27 @@
   const pendingCount = () => Object.keys(state.outbox).length + Object.keys(state.files || {}).length;
   const kindOf = (c) => c.kind || "expense";
 
-  function categoryNames(kind = "expense") {
-    const names = active("categories").filter((c) => kindOf(c) === kind).map((c) => c.name);
-    const seededFlag = kind === "expense" ? state.seeded.categories : state.seeded.incomeTypes;
-    if (!names.length && !seededFlag) return (kind === "expense" ? DEFAULT_CATEGORIES : DEFAULT_INCOME_TYPES).slice();
-    return names.sort((a, b) => (a === "Others") - (b === "Others") || a.localeCompare(b));
+  const synced = (t) => !!(state.synced && state.synced[t]);
+  const entryKind = (e) => e.entry_type || "expense";
+  const spendOf = (rows) => rows.filter((e) => entryKind(e) !== "transfer");
+  const byName = (a, b) => (a === "Others") - (b === "Others") || a.localeCompare(b);
+  const catLabel = (main, sub) => (sub ? `${main} › ${sub}` : main);
+
+  function mainRows(kind) { return active("categories").filter((c) => kindOf(c) === kind && !c.parent).sort((a, b) => byName(a.name, b.name)); }
+  function subRows(kind, main) { return active("categories").filter((c) => kindOf(c) === kind && c.parent === main).sort((a, b) => byName(a.name, b.name)); }
+  function mainNames(kind = "expense") {
+    const names = mainRows(kind).map((c) => c.name);
+    if (names.length || synced("categories")) return names;
+    if (kind === "income") return DEFAULT_INCOME_TYPES.slice();
+    return (TREE[kind] || []).map((t) => t[0]).sort(byName);
   }
+  function subNames(kind, main) {
+    const names = subRows(kind, main).map((c) => c.name);
+    if (names.length || synced("categories")) return names;
+    const t = (TREE[kind] || []).find((x) => x[0] === main);
+    return t ? t[1].slice().sort(byName) : [];
+  }
+  const categoryNames = (kind = "expense") => mainNames(kind);
   function holidaySet() {
     const rows = active("holidays");
     if (!rows.length && !state.seeded.holidays) return new Set(window.BAJET_DEFAULT_HOLIDAYS.map((h) => h[0]));
@@ -116,6 +190,9 @@
             const rows = items.map(([, v]) => {
               const r = Object.assign({}, v.row, { user_id: user.id });
               delete r.updated_at; delete r.created_at;
+              for (const [k, d] of Object.entries(COLS[table] || {})) {
+                if (r[k] == null) r[k] = d;
+              }
               return r;
             });
             const { error } = await client.from(table).upsert(rows);
@@ -154,23 +231,60 @@
   }
 
   // Copy default categories and holidays once, after a pull shows the account has none.
-  async function seedIfEmpty() {
-    let changed = false;
-    if (!state.seeded.categories) {
-      if (!Object.keys(state.categories).length) {
-        for (const name of DEFAULT_CATEGORIES) {
-          const id = await stableId(user.id + ":cat:" + name.toLowerCase());
-          putRaw("categories", { id, name, kind: "expense", deleted: false });
+  const hasMeta = (name) => Object.values(state.categories).some((c) => c.kind === "meta" && c.name === name);
+  async function putMeta(name) {
+    putRaw("categories", { id: await stableId(user.id + ":meta:" + name), name, kind: "meta", parent: null, deleted: false });
+  }
+
+  // Build the two-level tree once per account, and move old flat entries into it.
+  async function migrateTree() {
+    const all = Object.values(state.categories);
+    for (const kind of ["expense", "transfer"]) {
+      for (const [main, subs] of TREE[kind]) {
+        if (!all.some((c) => kindOf(c) === kind && !c.parent && c.name === main)) {
+          putRaw("categories", { id: await stableId(`${user.id}:tree:${kind}:${main}`), name: main, kind, parent: null, deleted: false });
+        }
+        for (const sub of subs) {
+          if (!all.some((c) => kindOf(c) === kind && c.parent === main && c.name === sub)) {
+            putRaw("categories", { id: await stableId(`${user.id}:tree:${kind}:${main}:${sub}`), name: sub, kind, parent: main, deleted: false });
+          }
         }
       }
-      state.seeded.categories = true;
+    }
+    for (const name of ["Bills", "Fuel", "Transport"]) {
+      const c = all.find((x) => kindOf(x) === "expense" && !x.parent && x.name === name && !x.deleted);
+      if (c) putRaw("categories", Object.assign({}, c, { deleted: true }));
+    }
+    for (const e of active("expenses")) {
+      if (!e.subcategory && entryKind(e) === "expense" && OLD_MAP[e.category]) {
+        const [m, sb] = OLD_MAP[e.category];
+        putRaw("expenses", Object.assign({}, e, { category: m, subcategory: sb, entry_type: "expense" }));
+      }
+    }
+  }
+
+  async function seedIfEmpty() {
+    let changed = false;
+    if (synced("categories") && synced("expenses") && !hasMeta("tree-v2")) {
+      await migrateTree();
+      await putMeta("tree-v2");
+      changed = true;
+    }
+    if (synced("categories") && synced("fixed_payments") && !hasMeta("fixed-v1")) {
+      if (!Object.keys(state.fixed_payments).length) {
+        for (const [name, category, subcategory, frequency, start_month, due_day] of DEFAULT_FIXED) {
+          const id = await stableId(user.id + ":fix:" + name.toLowerCase());
+          putRaw("fixed_payments", { id, name, category, subcategory, amount: null, frequency, start_month, due_day, payment_method: null, deleted: false });
+        }
+      }
+      await putMeta("fixed-v1");
       changed = true;
     }
     if (!state.seeded.incomeTypes && state.synced && state.synced.categories) {
       if (!active("categories").some((c) => kindOf(c) === "income")) {
         for (const name of DEFAULT_INCOME_TYPES) {
           const id = await stableId(user.id + ":inc:" + name.toLowerCase());
-          putRaw("categories", { id, name, kind: "income", deleted: false });
+          putRaw("categories", { id, name, kind: "income", parent: null, deleted: false });
         }
       }
       state.seeded.incomeTypes = true;
@@ -236,7 +350,77 @@
 
   function entryHtml(e, withDate) {
     const meta = [withDate ? fmtShort(e.spent_on) : null, e.payment_method, e.note].filter(Boolean).map(esc).join(" · ");
-    return `<li data-id="${esc(e.id)}"><div><strong>${esc(e.category)}</strong><small>${meta}</small></div><span class="amt">${money(e.amount)}</span></li>`;
+    const tr = entryKind(e) === "transfer";
+    return `<li data-id="${esc(e.id)}"><div><strong>${esc(catLabel(e.category, e.subcategory))}${tr ? '<span class="tag">Transfer</span>' : ""}</strong><small>${meta}</small></div><span class="amt${tr ? " muted" : ""}">${money(e.amount)}</span></li>`;
+  }
+
+  // ---------- fixed payments ----------
+  // Due dates of a fixed payment inside [start, end].
+  function dueDates(f, start, end) {
+    const freq = Number(f.frequency) || 1;
+    if (freq === 1 && !f.due_day) return [start];
+    if (freq > 1 && !f.start_month) return [];
+    const out = [];
+    const s = C.fromStr(start);
+    for (let k = -1; k < 3; k++) {
+      const d0 = new Date(s.getFullYear(), s.getMonth() + k, 1);
+      const M = d0.getMonth() + 1;
+      if (freq > 1 && (((M - f.start_month) % freq) + freq) % freq !== 0) continue;
+      const dim = new Date(d0.getFullYear(), M, 0).getDate();
+      const ds = C.toStr(new Date(d0.getFullYear(), M - 1, Math.min(f.due_day || 1, dim)));
+      if (ds >= start && ds <= end && !out.includes(ds)) out.push(ds);
+    }
+    return out;
+  }
+  // The expense that paid this due date, if any.
+  function paymentFor(f, due, cycle) {
+    const freq = Number(f.frequency) || 1;
+    const from = freq === 1 ? cycle.start : C.addDays(due, -45);
+    const to = freq === 1 ? cycle.end : C.addDays(due, 31);
+    return active("expenses").find((e) => e.fixed_id === f.id && e.spent_on >= from && e.spent_on <= to);
+  }
+  function freqText(f) {
+    const freq = Number(f.frequency) || 1;
+    let t = FREQ_LABEL[freq] || "Monthly";
+    if (freq > 1) {
+      if (!f.start_month) t += " · month not set";
+      else {
+        const ms = [];
+        for (let m = f.start_month; ms.length < 12 / freq; m = ((m - 1 + freq) % 12) + 1) ms.push(MONTH_SHORT[m - 1]);
+        t += " (" + ms.join(", ") + ")";
+      }
+    }
+    return t + (f.due_day ? " · day " + f.due_day : " · any day");
+  }
+
+  function renderDue(c) {
+    const fixed = active("fixed_payments");
+    const today = C.today();
+    // Reminder: payments every 3, 6 or 12 months, due in the next 7 days.
+    const soon = [];
+    const win = { start: today, end: C.addDays(today, 7) };
+    for (const f of fixed) {
+      if ((Number(f.frequency) || 1) < 3) continue;
+      for (const d of dueDates(f, win.start, win.end)) if (!paymentFor(f, d, win)) soon.push({ f, d });
+    }
+    const rem = $("dueReminder");
+    rem.hidden = !soon.length;
+    rem.innerHTML = soon.map(({ f, d }) => {
+      const n = C.daysBetween(today, d);
+      return `Reminder: <strong>${esc(f.name)}</strong>${f.amount != null ? " (" + money(f.amount) + ")" : ""} is due on ${fmtDay(d)}, ${n === 0 ? "today" : "in " + n + (n === 1 ? " day" : " days")}.`;
+    }).join("<br>");
+
+    const items = [];
+    for (const f of fixed) for (const d of dueDates(f, c.start, c.end)) items.push({ f, d, paid: paymentFor(f, d, c) });
+    items.sort((a, b) => a.d.localeCompare(b.d) || a.f.name.localeCompare(b.f.name));
+    $("dueCard").hidden = !fixed.length;
+    const left = items.filter((i) => !i.paid).reduce((s, i) => s + Number(i.f.amount || 0), 0);
+    $("dueLeft").textContent = items.length ? `· ${money(left)} left to pay` : "";
+    $("dueList").innerHTML = items.length ? items.map(({ f, d, paid }) => {
+      const when = (Number(f.frequency) || 1) === 1 && !f.due_day ? "This cycle" : fmtDay(d);
+      return `<li class="${paid ? "paid" : ""}"><div><strong>${esc(f.name)}</strong><small>${when}${paid ? " · Paid " + money(paid.amount) : ""}</small></div>` +
+        (paid ? `<span class="tick">✓</span>` : `<button type="button" class="primary small-btn" data-pay="${esc(f.id)}">Pay${f.amount != null ? " " + money(f.amount) : ""}</button>`) + `</li>`;
+    }).join("") : `<li class="muted">Nothing is due in this cycle.</li>`;
   }
 
   function renderHome() {
@@ -248,9 +432,10 @@
     $("homeCycleName").textContent = c.name;
     $("homeCycleRange").textContent = `${fmtDay(c.start)} – ${fmtDay(c.end)}`;
 
-    const rows = inRange(active("expenses"), c);
+    const rows = spendOf(inRange(active("expenses"), c));
     const total = rows.reduce((s, e) => s + Number(e.amount), 0);
     $("statTotal").textContent = money(total);
+    renderDue(c);
 
     const length = C.daysBetween(c.start, c.end) + 1;
     let elapsed;
@@ -282,11 +467,18 @@
     $("statSaved").textContent = base > 0 ? Math.round(((balance + asb) / base) * 100) + "%" : "—";
 
     const byCat = {};
-    for (const e of rows) byCat[e.category] = (byCat[e.category] || 0) + Number(e.amount);
-    const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
-    const max = cats.length ? cats[0][1] : 1;
+    for (const e of rows) {
+      const m = (byCat[e.category] = byCat[e.category] || { v: 0, subs: {} });
+      m.v += Number(e.amount);
+      const sk = e.subcategory || "(no subcategory)";
+      m.subs[sk] = (m.subs[sk] || 0) + Number(e.amount);
+    }
+    const cats = Object.entries(byCat).sort((a, b) => b[1].v - a[1].v);
+    const max = cats.length ? cats[0][1].v : 1;
+    const bar = (cls, name, v, attr = "") => `<div class="bar-row ${cls}" ${attr}><span class="bar-name">${esc(name)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, (v / max) * 100)}%"></div></div><span class="bar-val">${money(v)}<small>${Math.round((v / total) * 100)}%</small></span></div>`;
     $("catChart").innerHTML = cats.length
-      ? cats.map(([name, v]) => `<div class="bar-row"><span class="bar-name">${esc(name)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, (v / max) * 100)}%"></div></div><span class="bar-val">${money(v)}<small>${Math.round((v / total) * 100)}%</small></span></div>`).join("")
+      ? cats.map(([name, m]) => bar("main", (openMains.has(name) ? "▾ " : "▸ ") + name, m.v, `data-main="${esc(name)}"`) +
+          (openMains.has(name) ? Object.entries(m.subs).sort((a, b) => b[1] - a[1]).map(([sn, sv]) => bar("sub", sn, sv)).join("") : "")).join("")
       : `<p class="muted">No expenses in this cycle.</p>`;
 
     const recent = sortEntries(active("expenses")).slice(0, 10);
@@ -295,7 +487,7 @@
 
   function renderList() {
     const hs = holidaySet();
-    for (const b of document.querySelectorAll(".segmented button")) b.classList.toggle("active", b.dataset.mode === listMode);
+    for (const b of document.querySelectorAll("[data-mode]")) b.classList.toggle("active", b.dataset.mode === listMode);
     if (!listPeriod || listPeriod.mode !== listMode) {
       const t = C.today();
       listPeriod = listMode === "cycle" ? C.cycleFor(t, hs) : C.monthOf(C.fromStr(t).getFullYear(), C.fromStr(t).getMonth());
@@ -307,12 +499,14 @@
     $("listPeriodName").textContent = p.name;
     $("listPeriodRange").textContent = `${fmtDay(p.start)} – ${fmtDay(p.end)}`;
     const rows = sortEntries(inRange(active("expenses"), p));
-    $("listTotal").textContent = money(rows.reduce((s, e) => s + Number(e.amount), 0));
+    $("listTotal").textContent = money(spendOf(rows).reduce((s, e) => s + Number(e.amount), 0));
+    const trSum = rows.filter((e) => entryKind(e) === "transfer").reduce((s, e) => s + Number(e.amount), 0);
+    $("listTransfers").textContent = trSum ? `· transfers ${money(trSum)} not counted` : "";
     const groups = {};
     for (const e of rows) (groups[e.spent_on] = groups[e.spent_on] || []).push(e);
     $("listGroups").innerHTML = rows.length
       ? Object.entries(groups).map(([day, list]) => {
-          const sum = list.reduce((s, e) => s + Number(e.amount), 0);
+          const sum = spendOf(list).reduce((s, e) => s + Number(e.amount), 0);
           return `<div class="card"><div class="group-head"><span>${fmtDay(day)}</span><span>${money(sum)}</span></div><ul class="entries">${list.map((e) => entryHtml(e, false)).join("")}</ul></div>`;
         }).join("")
       : `<div class="card muted">No expenses in this period.</div>`;
@@ -320,7 +514,8 @@
 
   function renderSettings() {
     $("accountEmail").textContent = user ? "Signed in as " + user.email : "";
-    $("catList").innerHTML = categoryNames("expense").map((n) => `<li>${esc(n)}<button type="button" data-delcat="${esc(n)}" data-kind="expense" aria-label="Delete ${esc(n)}">×</button></li>`).join("");
+    renderCatTree();
+    renderFixedList();
     $("incTypeList").innerHTML = categoryNames("income").map((n) => `<li>${esc(n)}<button type="button" data-delcat="${esc(n)}" data-kind="income" aria-label="Delete ${esc(n)}">×</button></li>`).join("");
 
     const hs = holidaySet();
@@ -366,7 +561,12 @@
     const inc = active("incomes").filter((r) => r.received_on.startsWith(y + "-"));
     const slips = inc.filter((r) => r.kind === "salary");
     const others = inc.filter((r) => r.kind === "other");
-    const exp = active("expenses").filter((e) => e.spent_on.startsWith(y + "-"));
+    const allExp = active("expenses").filter((e) => e.spent_on.startsWith(y + "-"));
+    const exp = spendOf(allExp);
+    const trs = allExp.filter((e) => entryKind(e) === "transfer");
+    const byMain = {}, byTr = {};
+    for (const e of exp) byMain[e.category] = (byMain[e.category] || 0) + Number(e.amount);
+    for (const e of trs) { const k = catLabel(e.category, e.subcategory); byTr[k] = (byTr[k] || 0) + Number(e.amount); }
     const sum = (arr, f) => arr.reduce((s, r) => s + Number(f(r) || 0), 0);
 
     const groups = { epf: 0, socso: 0, eis: 0, pcb: 0, zakat: 0, asb: 0 };
@@ -401,6 +601,13 @@
         ${others.length ? kvSorted(byType) : `<li class="muted">No other income this year.</li>`}
         ${li("Total other income", otherTotal, "total")}
       </ul></div>
+      <div class="card"><h3>Expenses by category</h3><ul class="kv">
+        ${exp.length ? kvSorted(byMain) : `<li class="muted">No expenses this year.</li>`}
+        ${li("Total expenses", spent, "total")}
+      </ul></div>
+      <div class="card"><h3>Transfers (not spending)</h3><ul class="kv">
+        ${trs.length ? kvSorted(byTr) : `<li class="muted">No transfers this year.</li>`}
+      </ul></div>
       <div class="card"><h3>Year balance</h3><ul class="kv">
         ${li("Income received (nett pay + other)", net + otherTotal)}${li("Expenses", spent)}
         ${li("Balance", net + otherTotal - spent, "total")}${li("Plus ASB savings", groups.asb, "sub")}
@@ -418,21 +625,55 @@
   }
 
   // ---------- expense dialog ----------
-  function openDialog(id) {
+  const opt = (n, label) => `<option value="${esc(n)}">${esc(label ?? n)}</option>`;
+  function fillPayments(sel, value, emptyLabel = "—") {
+    const list = PAYMENT_METHODS.slice();
+    if (value && !list.includes(value)) list.push(value);
+    sel.innerHTML = opt("", emptyLabel) + list.map((n) => opt(n)).join("");
+    sel.value = value || "";
+  }
+  function fillCats(catSel, subSel, kind, main, sub) {
+    const ms = mainNames(kind);
+    if (main && !ms.includes(main)) ms.push(main);
+    catSel.innerHTML = ms.map((n) => opt(n)).join("");
+    catSel.value = main && ms.includes(main) ? main : ms[0] || "";
+    fillSubs(subSel, kind, catSel.value, sub);
+  }
+  function fillSubs(subSel, kind, main, sub) {
+    const ss = subNames(kind, main);
+    if (sub && !ss.includes(sub)) ss.push(sub);
+    subSel.innerHTML = opt("", "—") + ss.map((n) => opt(n)).join("");
+    subSel.value = sub || "";
+    subSel.closest("label").hidden = !ss.length;
+  }
+  function setDlgType(t, keepCat) {
+    dlgType = t;
+    for (const b of document.querySelectorAll("#dlgType button")) b.classList.toggle("active", b.dataset.et === t);
+    $("dlgTypeHelp").hidden = t !== "transfer";
+    $("dlgTitle").textContent = (editingId ? "Edit " : "Add ") + (t === "transfer" ? "transfer" : "expense");
+    if (!keepCat) {
+      const last = JSON.parse(localStorage.getItem("bajet:last:" + t) || "null");
+      const dflt = t === "expense" ? ["Food", "Eating out"] : ["Card payment", "Credit card"];
+      const [m, sb] = last || dflt;
+      fillCats($("fCategory"), $("fSub"), t, m, sb);
+    }
+  }
+
+  // preset: {category, subcategory, amount, payment_method, note, fixedId}
+  function openDialog(id, preset) {
     editingId = id || null;
     const e = id ? state.expenses[id] : null;
-    $("dlgTitle").textContent = e ? "Edit expense" : "Add expense";
+    dlgFixedId = e ? e.fixed_id || null : (preset && preset.fixedId) || null;
     $("dlgDelete").hidden = !e;
-    const names = categoryNames();
-    if (e && !names.includes(e.category)) names.push(e.category);
-    $("fCategory").innerHTML = names.map((n) => `<option>${esc(n)}</option>`).join("");
-    $("fAmount").value = e ? Number(e.amount).toFixed(2) : "";
+    const t = e ? entryKind(e) : "expense";
+    setDlgType(t, true);
+    const src = e || preset || null;
+    if (src) fillCats($("fCategory"), $("fSub"), t, src.category, src.subcategory);
+    else setDlgType(t, false);
+    $("fAmount").value = src && src.amount != null ? Number(src.amount).toFixed(2) : "";
     $("fDate").value = e ? e.spent_on : C.today();
-    const firstCat = names.includes("Food") ? "Food" : names[0];
-    $("fCategory").value = e ? e.category : (localStorage.getItem("bajet:lastCat") || firstCat);
-    if (!$("fCategory").value) $("fCategory").value = firstCat;
-    $("fPayment").value = e ? (e.payment_method || "") : (localStorage.getItem("bajet:lastPay") || "");
-    $("fNote").value = e ? (e.note || "") : "";
+    fillPayments($("fPayment"), src ? src.payment_method : localStorage.getItem("bajet:lastPay"));
+    $("fNote").value = src ? (src.note || "") : "";
     $("expenseDialog").showModal();
     if (!e) setTimeout(() => $("fAmount").focus(), 50);
   }
@@ -451,15 +692,22 @@
       amount,
       spent_on: $("fDate").value,
       category: $("fCategory").value,
+      subcategory: $("fSub").value || null,
+      entry_type: dlgType,
+      fixed_id: dlgFixedId,
       payment_method: $("fPayment").value || null,
       note: $("fNote").value.trim() || null,
       deleted: false,
     });
-    localStorage.setItem("bajet:lastCat", row.category);
+    if (!dlgFixedId) localStorage.setItem("bajet:last:" + dlgType, JSON.stringify([row.category, row.subcategory]));
     localStorage.setItem("bajet:lastPay", row.payment_method || "");
     putLocal("expenses", row);
+    const f = dlgFixedId ? state.fixed_payments[dlgFixedId] : null;
     $("expenseDialog").close();
-    toast(editingId ? "Expense updated" : "Expense added");
+    if (f && f.amount == null) {
+      putLocal("fixed_payments", Object.assign({}, f, { amount }));
+      toast(`Saved. ${money(amount)} is now the amount for ${f.name}.`);
+    } else toast((editingId ? "Updated: " : "Added: ") + (dlgType === "transfer" ? "transfer" : "expense"));
   }
 
   function deleteExpense() {
@@ -474,11 +722,12 @@
     const hs = holidaySet();
     const rows = active("expenses").concat(active("incomes")).sort((a, b) => dateOf(a).localeCompare(dateOf(b)));
     const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const lines = [["Date", "Type", "Category", "Amount (RM)", "Payment method", "Note", "Salary cycle", "Gross (RM)"].map(q).join(",")];
+    const lines = [["Date", "Type", "Category", "Subcategory", "Amount (RM)", "Payment method", "Note", "Salary cycle", "Gross (RM)"].map(q).join(",")];
     for (const e of rows) {
       const isInc = !e.spent_on;
       const cat = isInc ? (e.kind === "salary" ? "Salary " + periodName(e.period) : e.type) : e.category;
-      lines.push([dateOf(e), isInc ? "Income" : "Expense", cat, Number(e.amount).toFixed(2), e.payment_method, e.note,
+      const type = isInc ? "Income" : (entryKind(e) === "transfer" ? "Transfer" : "Expense");
+      lines.push([dateOf(e), type, cat, isInc ? "" : e.subcategory, Number(e.amount).toFixed(2), e.payment_method, e.note,
         C.cycleFor(dateOf(e), hs).name, isInc && e.gross != null ? Number(e.gross).toFixed(2) : ""].map(q).join(","));
     }
     const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
@@ -560,7 +809,7 @@
       homeCycle = C.shiftCycle(homeCycle, Number(b.dataset.shift), holidaySet());
       renderHome();
     });
-    for (const b of document.querySelectorAll(".segmented button")) b.addEventListener("click", () => { listMode = b.dataset.mode; renderList(); });
+    for (const b of document.querySelectorAll("[data-mode]")) b.addEventListener("click", () => { listMode = b.dataset.mode; renderList(); });
     for (const b of document.querySelectorAll("[data-lshift]")) b.addEventListener("click", () => {
       const n = Number(b.dataset.lshift);
       listPeriod = Object.assign(listMode === "cycle" ? C.shiftCycle(listPeriod, n, holidaySet()) : C.shiftMonth(listPeriod, n), { mode: listMode });
@@ -576,9 +825,23 @@
       if (ic) openIncome(ic.dataset.inc);
       const dh = ev.target.closest("[data-delhol]");
       if (dh) deleteHoliday(dh.dataset.delhol);
+      const pay = ev.target.closest("[data-pay]");
+      if (pay) payFixed(pay.dataset.pay);
+      const mb = ev.target.closest("[data-main]");
+      if (mb) { const n = mb.dataset.main; if (openMains.has(n)) openMains.delete(n); else openMains.add(n); renderHome(); }
+      const rc = ev.target.closest("[data-rencat]");
+      if (rc) renameCat(rc.dataset.rencat);
+      const dci = ev.target.closest("[data-delcatid]");
+      if (dci) deleteCatId(dci.dataset.delcatid);
+      const fx = ev.target.closest("#fixedList li[data-fixed]");
+      if (fx) openFixed(fx.dataset.fixed);
     });
 
-    $("catForm").addEventListener("submit", (ev) => { ev.preventDefault(); addCategory($("catName").value.trim()); $("catName").value = ""; });
+    $("catForm").addEventListener("submit", (ev) => { ev.preventDefault(); addTreeCat($("catName").value.trim(), $("catParent").value); $("catName").value = ""; });
+    for (const b of document.querySelectorAll("[data-ck]")) b.addEventListener("click", () => { catKind = b.dataset.ck; renderCatTree(); });
+    for (const b of document.querySelectorAll("#dlgType button")) b.addEventListener("click", () => setDlgType(b.dataset.et, false));
+    $("fCategory").addEventListener("change", () => fillSubs($("fSub"), dlgType, $("fCategory").value, null));
+    bindFixed();
     $("holYear").addEventListener("change", renderSettings);
     $("incTypeForm").addEventListener("submit", (ev) => { ev.preventDefault(); addCategory($("incTypeName").value.trim(), "income"); $("incTypeName").value = ""; });
     bindIncome();
@@ -601,34 +864,146 @@
     setInterval(() => { if (!document.hidden) sync(); }, 60000);
   }
 
-  async function ensureSeededCategories(kind) {
-    // Before the first sync seeds the list, edits must start from the defaults.
-    const flag = kind === "expense" ? "categories" : "incomeTypes";
-    if (active("categories").some((c) => kindOf(c) === kind) || state.seeded[flag]) return;
-    const list = kind === "expense" ? DEFAULT_CATEGORIES : DEFAULT_INCOME_TYPES;
-    for (const name of list) {
-      const id = await stableId(user.id + (kind === "expense" ? ":cat:" : ":inc:") + name.toLowerCase());
-      putRaw("categories", { id, name, kind, deleted: false });
+  function needSync() {
+    if (synced("categories") && hasMeta("tree-v2")) return false;
+    toast("Connect to the internet once, then edit the categories.");
+    return true;
+  }
+
+  function renderCatTree() {
+    for (const b of document.querySelectorAll("[data-ck]")) b.classList.toggle("active", b.dataset.ck === catKind);
+    const mains = mainRows(catKind);
+    $("catTree").innerHTML = mains.length ? mains.map((m) => {
+      const subs = subRows(catKind, m.name);
+      return `<div class="tree-main"><div class="tree-head"><strong data-rencat="${esc(m.id)}">${esc(m.name)}</strong>` +
+        `<button type="button" data-delcatid="${esc(m.id)}">Delete</button></div>` +
+        `<ul class="chips">${subs.map((s) => `<li><span class="chip-name" data-rencat="${esc(s.id)}">${esc(s.name)}</span><button type="button" data-delcatid="${esc(s.id)}" aria-label="Delete ${esc(s.name)}">×</button></li>`).join("")}</ul></div>`;
+    }).join("") : `<p class="muted">The categories load after the first sync.</p>`;
+    const sel = $("catParent");
+    const cur = sel.value;
+    sel.innerHTML = opt("", "Add as new main category") + mains.map((m) => opt(m.name, "Add under " + m.name)).join("");
+    sel.value = mains.some((m) => m.name === cur) ? cur : "";
+  }
+
+  function addTreeCat(name, parent) {
+    if (!name || needSync()) return;
+    const kind = catKind;
+    const same = Object.values(state.categories).find((c) => kindOf(c) === kind && (c.parent || "") === (parent || "") && c.name.toLowerCase() === name.toLowerCase());
+    if (same && !same.deleted) { toast("This name already exists here"); return; }
+    putLocal("categories", Object.assign({}, same || { id: uuid() }, { name, kind, parent: parent || null, deleted: false }));
+    if (parent) $("catParent").value = parent;
+    toast(parent ? `Added under ${parent}` : "Main category added");
+  }
+
+  function renameCat(id) {
+    const c = state.categories[id];
+    if (!c || needSync()) return;
+    const nn = (prompt("New name:", c.name) || "").trim();
+    if (!nn || nn === c.name) return;
+    const kind = kindOf(c);
+    if (active("categories").some((x) => kindOf(x) === kind && (x.parent || "") === (c.parent || "") && x.name.toLowerCase() === nn.toLowerCase())) { toast("This name already exists here"); return; }
+    if (!c.parent) {
+      for (const s of subRows(kind, c.name)) putRaw("categories", Object.assign({}, s, { parent: nn }));
+      for (const e of active("expenses")) if (entryKind(e) === kind && e.category === c.name) putRaw("expenses", Object.assign({}, e, { category: nn }));
+      for (const f of active("fixed_payments")) if (kind === "expense" && f.category === c.name) putRaw("fixed_payments", Object.assign({}, f, { category: nn }));
+    } else {
+      for (const e of active("expenses")) if (entryKind(e) === kind && e.category === c.parent && e.subcategory === c.name) putRaw("expenses", Object.assign({}, e, { subcategory: nn }));
+      for (const f of active("fixed_payments")) if (kind === "expense" && f.category === c.parent && f.subcategory === c.name) putRaw("fixed_payments", Object.assign({}, f, { subcategory: nn }));
     }
-    state.seeded[flag] = true;
-    save();
+    putLocal("categories", Object.assign({}, c, { name: nn }));
+    toast("Renamed. Old entries use the new name.");
   }
 
-  async function addCategory(name, kind = "expense") {
+  function deleteCatId(id) {
+    const c = state.categories[id];
+    if (!c || needSync()) return;
+    const subs = c.parent ? [] : subRows(kindOf(c), c.name);
+    const msg = subs.length ? `Delete "${c.name}" and its ${subs.length} subcategories? Old entries keep their names.` : `Delete "${c.name}"? Old entries keep this name.`;
+    if (!confirm(msg)) return;
+    for (const s of subs) putRaw("categories", Object.assign({}, s, { deleted: true }));
+    putLocal("categories", Object.assign({}, c, { deleted: true }));
+  }
+
+  // Income types: flat list, kind = income.
+  function addCategory(name, kind = "income") {
     if (!name) return;
-    await ensureSeededCategories(kind);
-    const all = Object.values(state.categories).filter((c) => kindOf(c) === kind);
-    const same = all.find((c) => c.name.toLowerCase() === name.toLowerCase());
+    if (!synced("categories")) { toast("Connect to the internet once, then edit the list."); return; }
+    const same = Object.values(state.categories).find((c) => kindOf(c) === kind && !c.parent && c.name.toLowerCase() === name.toLowerCase());
     if (same && !same.deleted) { toast("This name already exists"); return; }
-    putLocal("categories", Object.assign({}, same || { id: uuid() }, { name, kind, deleted: false }));
-    toast(kind === "expense" ? "Category added" : "Income type added");
+    putLocal("categories", Object.assign({}, same || { id: uuid() }, { name, kind, parent: null, deleted: false }));
+    toast("Income type added");
+  }
+  function deleteCategory(name, kind = "income") {
+    if (!synced("categories")) { toast("Connect to the internet once, then edit the list."); return; }
+    if (!confirm(`Delete "${name}"? Old entries keep this name.`)) return;
+    const c = Object.values(state.categories).find((x) => x.name === name && !x.deleted && kindOf(x) === kind && !x.parent);
+    if (c) putLocal("categories", Object.assign({}, c, { deleted: true }));
   }
 
-  async function deleteCategory(name, kind = "expense") {
-    if (!confirm(`Delete "${name}"? Old entries keep this name.`)) return;
-    await ensureSeededCategories(kind);
-    const c = Object.values(state.categories).find((x) => x.name === name && !x.deleted && kindOf(x) === kind);
-    if (c) putLocal("categories", Object.assign({}, c, { deleted: true }));
+  // ---------- fixed payments: settings ----------
+  function renderFixedList() {
+    const rows = active("fixed_payments").sort((a, b) => a.name.localeCompare(b.name));
+    $("fixedList").innerHTML = rows.length ? rows.map((f) =>
+      `<li data-fixed="${esc(f.id)}"><div><strong>${esc(f.name)}</strong><small>${esc(freqText(f))}</small></div>` +
+      `<span class="amt${f.amount == null ? " muted" : ""}">${f.amount != null ? money(f.amount) : "Set amount"}</span></li>`
+    ).join("") : `<li class="muted">${synced("fixed_payments") ? "No fixed payments yet." : "Fixed payments load after the first sync."}</li>`;
+  }
+
+  function openFixed(id) {
+    const f = id ? state.fixed_payments[id] : null;
+    editingFixed = f ? f.id : null;
+    $("fxTitle").textContent = f ? "Edit fixed payment" : "Add fixed payment";
+    $("fxDelete").hidden = !f;
+    $("fxName").value = f ? f.name : "";
+    fillCats($("fxCat"), $("fxSub"), "expense", f ? f.category : "Housing", f ? f.subcategory : null);
+    $("fxAmount").value = f && f.amount != null ? Number(f.amount).toFixed(2) : "";
+    $("fxFreq").value = String(f ? f.frequency || 1 : 1);
+    $("fxDay").value = f && f.due_day ? f.due_day : "";
+    $("fxMonth").innerHTML = opt("", "Not set") + MONTH_SHORT.map((m, i) => opt(String(i + 1), m)).join("");
+    $("fxMonth").value = f && f.start_month ? String(f.start_month) : "";
+    $("fxMonthLbl").hidden = $("fxFreq").value === "1";
+    fillPayments($("fxPay"), f ? f.payment_method : null);
+    $("fixedDialog").showModal();
+  }
+
+  function saveFixed(ev) {
+    ev.preventDefault();
+    const name = $("fxName").value.trim();
+    if (!name) return;
+    const rawAmt = $("fxAmount").value.trim();
+    const amount = rawAmt ? toAmt(rawAmt) : null;
+    if (rawAmt && !(amount > 0)) { $("fxAmount").setCustomValidity("Enter an amount like 1200.00, or leave it empty"); $("fxAmount").reportValidity(); return; }
+    const frequency = Number($("fxFreq").value);
+    const day = $("fxDay").value ? Math.max(1, Math.min(31, Number($("fxDay").value))) : null;
+    const start_month = frequency > 1 && $("fxMonth").value ? Number($("fxMonth").value) : null;
+    const base = editingFixed ? state.fixed_payments[editingFixed] : { id: uuid() };
+    putLocal("fixed_payments", Object.assign({}, base, {
+      name, category: $("fxCat").value, subcategory: $("fxSub").value || null, amount, frequency,
+      start_month, due_day: day, payment_method: $("fxPay").value || null, deleted: false,
+    }));
+    $("fixedDialog").close();
+    toast(frequency > 1 && !start_month ? "Saved. Set the first due month, so the app knows when it is due." : "Fixed payment saved");
+  }
+
+  function payFixed(id) {
+    const f = state.fixed_payments[id];
+    if (!f) return;
+    openDialog(null, { category: f.category, subcategory: f.subcategory, amount: f.amount, payment_method: f.payment_method, note: f.name, fixedId: f.id });
+  }
+
+  function bindFixed() {
+    $("addFixedBtn").addEventListener("click", () => openFixed(null));
+    $("fixedForm").addEventListener("submit", saveFixed);
+    $("fxCancel").addEventListener("click", () => $("fixedDialog").close());
+    $("fxAmount").addEventListener("input", () => $("fxAmount").setCustomValidity(""));
+    $("fxFreq").addEventListener("change", () => { $("fxMonthLbl").hidden = $("fxFreq").value === "1"; });
+    $("fxCat").addEventListener("change", () => fillSubs($("fxSub"), "expense", $("fxCat").value, null));
+    $("fxDelete").addEventListener("click", () => {
+      const f = editingFixed ? state.fixed_payments[editingFixed] : null;
+      if (!f || !confirm(`Delete the fixed payment "${f.name}"? Old expenses stay.`)) return;
+      putLocal("fixed_payments", Object.assign({}, f, { deleted: true }));
+      $("fixedDialog").close();
+    });
   }
 
   function deleteHoliday(id) {

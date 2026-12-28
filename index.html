@@ -44,6 +44,7 @@
         <div class="period-label"><strong id="homeCycleName"></strong><span id="homeCycleRange"></span></div>
         <button type="button" class="icon" data-shift="1" aria-label="Next cycle">›</button>
       </div>
+      <div id="dueReminder" class="warn-msg" hidden></div>
       <div class="stats">
         <div class="stat"><span>Spent this cycle</span><strong id="statTotal"></strong></div>
         <div class="stat"><span id="statDaysLabel">Days to salary</span><strong id="statDays"></strong></div>
@@ -52,8 +53,12 @@
         <div class="stat"><span>Balance</span><strong id="statBalance"></strong></div>
         <div class="stat" title="(Balance + ASB) / (Income + ASB)"><span>Saved</span><strong id="statSaved"></strong></div>
       </div>
+      <div class="card" id="dueCard" hidden>
+        <h3>Due this cycle <small id="dueLeft" class="muted"></small></h3>
+        <ul id="dueList" class="entries"></ul>
+      </div>
       <div class="card">
-        <h3>By category</h3>
+        <h3>By category <small class="muted">tap to open</small></h3>
         <div id="catChart" class="bars"></div>
       </div>
       <div class="card">
@@ -73,7 +78,7 @@
         <div class="period-label"><strong id="listPeriodName"></strong><span id="listPeriodRange"></span></div>
         <button type="button" class="icon" data-lshift="1" aria-label="Next">›</button>
       </div>
-      <div class="card total-row"><span>Total</span><strong id="listTotal"></strong></div>
+      <div class="card total-row"><span>Total spent <small id="listTransfers" class="muted"></small></span><strong id="listTotal"></strong></div>
       <div id="listGroups"></div>
     </section>
 
@@ -115,10 +120,22 @@
         </div>
       </div>
       <div class="card stack">
+        <h3>Fixed payments</h3>
+        <p class="muted small">Tap a payment to set its amount, day and month.</p>
+        <ul id="fixedList" class="entries"></ul>
+        <button type="button" id="addFixedBtn" class="ghost small-btn">+ Add fixed payment</button>
+      </div>
+      <div class="card stack">
         <h3>Categories</h3>
-        <ul id="catList" class="chips"></ul>
-        <form id="catForm" class="row">
-          <input id="catName" placeholder="New category" maxlength="30" required>
+        <div class="segmented">
+          <button type="button" data-ck="expense" class="active">Expense</button>
+          <button type="button" data-ck="transfer">Transfer</button>
+        </div>
+        <p class="muted small">Tap a name to rename it.</p>
+        <div id="catTree"></div>
+        <form id="catForm" class="row wrap">
+          <select id="catParent" aria-label="Where to add"></select>
+          <input id="catName" placeholder="Name" maxlength="40" required>
           <button type="submit">Add</button>
         </form>
       </div>
@@ -162,20 +179,19 @@
   <dialog id="expenseDialog">
     <form id="expenseForm" method="dialog" class="stack">
       <h2 id="dlgTitle">Add expense</h2>
+      <div class="segmented" id="dlgType">
+        <button type="button" data-et="expense" class="active">Expense</button>
+        <button type="button" data-et="transfer">Transfer</button>
+      </div>
+      <p id="dlgTypeHelp" class="muted small" hidden>A transfer moves your money (card bill, SPayLater bill, TNG top-up, savings). It is not counted as spending.</p>
       <label>Amount (RM)
         <input id="fAmount" type="text" inputmode="decimal" placeholder="0.00" required autocomplete="off">
       </label>
       <label>Date <input id="fDate" type="date" required></label>
       <label>Category <select id="fCategory" required></select></label>
+      <label id="fSubLbl">Subcategory <select id="fSub"></select></label>
       <label>Payment method
-        <select id="fPayment">
-          <option value="">—</option>
-          <option>Cash</option>
-          <option>Debit card</option>
-          <option>Credit card</option>
-          <option>E-wallet</option>
-          <option>Bank transfer</option>
-        </select>
+        <select id="fPayment"></select>
       </label>
       <label>Note <input id="fNote" maxlength="120" autocomplete="off"></label>
       <div class="row">
@@ -216,6 +232,37 @@
         <button type="button" id="psCancel" class="ghost">Cancel</button>
         <button type="button" id="psOpenPdf" class="ghost" hidden>Open PDF</button>
         <button type="button" id="psDelete" class="danger-ghost" hidden>Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Fixed payment -->
+  <dialog id="fixedDialog">
+    <form id="fixedForm" method="dialog" class="stack">
+      <h2 id="fxTitle">Fixed payment</h2>
+      <label>Name <input id="fxName" maxlength="50" required autocomplete="off"></label>
+      <div class="row two">
+        <label>Category <select id="fxCat"></select></label>
+        <label>Subcategory <select id="fxSub"></select></label>
+      </div>
+      <label>Amount (RM) <input id="fxAmount" inputmode="decimal" placeholder="Empty: the app asks the first time" autocomplete="off"></label>
+      <div class="row two">
+        <label>Frequency
+          <select id="fxFreq">
+            <option value="1">Monthly</option>
+            <option value="3">Every 3 months</option>
+            <option value="6">Every 6 months</option>
+            <option value="12">Yearly</option>
+          </select>
+        </label>
+        <label>Due day <input id="fxDay" type="number" min="1" max="31" placeholder="1–31"></label>
+      </div>
+      <label id="fxMonthLbl">First due month <select id="fxMonth"></select></label>
+      <label>Payment method <select id="fxPay"></select></label>
+      <div class="row">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" id="fxCancel" class="ghost">Cancel</button>
+        <button type="button" id="fxDelete" class="danger-ghost" hidden>Delete</button>
       </div>
     </form>
   </dialog>

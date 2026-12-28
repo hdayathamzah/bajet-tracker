@@ -187,3 +187,19 @@ dialog { overflow-x: hidden; }
 .line > *, .row.two > *, .totals > *, label { min-width: 0; }
 .line input, .row.two input { min-width: 0; width: 100%; }
 @media (max-width: 420px) { dialog.wide { padding: 14px; } .line { grid-template-columns: 1fr 96px 28px; } }
+
+/* ---- Categories tree, fixed payments ---- */
+.tree-main { border-top: 1px solid var(--line); padding: 8px 0; }
+.tree-main:first-child { border-top: 0; }
+.tree-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.tree-head strong, .chip-name { cursor: pointer; }
+.tree-head button { border: 0; background: transparent; color: var(--danger); padding: 4px 8px; font-size: .85rem; }
+.bar-row.sub { grid-template-columns: 96px 1fr auto; font-size: .82rem; opacity: .85; }
+.bar-row.sub .bar-name { padding-left: 12px; }
+.bar-row.sub .bar-fill { opacity: .6; }
+.bar-row.main { cursor: pointer; }
+.entries li.paid { opacity: .6; }
+.tick { color: var(--accent); font-weight: 700; font-size: 1.1rem; }
+.entries li .small-btn { margin: 0; white-space: nowrap; }
+.tag { font-size: .7rem; border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; margin-left: 6px; color: var(--muted); font-weight: 400; }
+#dlgType, .card .segmented { margin: 0; }

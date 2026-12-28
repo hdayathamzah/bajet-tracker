@@ -14,7 +14,7 @@ Personal expense tracker (PWA) for laptop and Android. Data syncs through Supaba
 - Offline entry: changes wait on the device and sync when the internet comes back.
 
 ## Setup
-1. Supabase: create a project. Open **SQL Editor**, run `supabase.sql`, then run `supabase-income.sql`.
+1. Supabase: create a project. Open **SQL Editor**, run `supabase.sql`, then run `supabase-income.sql`, then run `supabase-categories.sql`.
 2. Supabase: open **Project Settings > API**. Copy the Project URL and the anon (publishable) key into `config.js`.
 3. Supabase: open **Authentication > URL Configuration**. Set the Site URL to the GitHub Pages URL.
 4. Open the app, click **Create account**, confirm the email, then sign in.
