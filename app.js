@@ -311,8 +311,9 @@
     $("fCategory").innerHTML = names.map((n) => `<option>${esc(n)}</option>`).join("");
     $("fAmount").value = e ? Number(e.amount).toFixed(2) : "";
     $("fDate").value = e ? e.spent_on : C.today();
-    $("fCategory").value = e ? e.category : (localStorage.getItem("bajet:lastCat") || names[0]);
-    if (!$("fCategory").value) $("fCategory").value = names.includes("Food") ? "Food" : names[0];
+    const firstCat = names.includes("Food") ? "Food" : names[0];
+    $("fCategory").value = e ? e.category : (localStorage.getItem("bajet:lastCat") || firstCat);
+    if (!$("fCategory").value) $("fCategory").value = firstCat;
     $("fPayment").value = e ? (e.payment_method || "") : (localStorage.getItem("bajet:lastPay") || "");
     $("fNote").value = e ? (e.note || "") : "";
     $("expenseDialog").showModal();
